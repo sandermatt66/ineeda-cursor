@@ -6,11 +6,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useToast } from '@/hooks/use-toast';
 import { Loader2 } from 'lucide-react';
 
-if (!import.meta.env.VITE_STRIPE_PUBLIC_KEY) {
-  throw new Error('Missing required Stripe key: VITE_STRIPE_PUBLIC_KEY');
-}
-
-const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLIC_KEY);
+const stripePublicKey = import.meta.env.VITE_STRIPE_PUBLIC_KEY;
+const stripePromise = stripePublicKey ? loadStripe(stripePublicKey) : null;
 
 interface PaymentFormProps {
   clientSecret: string;
@@ -164,6 +161,19 @@ export default function EmbeddedPaymentForm({
       theme: 'stripe' as const,
     },
   };
+
+  if (!stripePromise) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Payment unavailable</CardTitle>
+          <CardDescription>
+            Set VITE_STRIPE_PUBLIC_KEY to collect the subscription payment.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
 
   return (
     <Elements stripe={stripePromise} options={options}>

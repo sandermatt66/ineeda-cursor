@@ -1,18 +1,30 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { db } from "./db";
+import { db, databaseConfigured } from "./db";
 import { services, serviceCoverage, zipCodeWaitlist, providers, providerServices, zipCodes } from "@shared/schema";
 import { eq, and, sql, inArray } from "drizzle-orm";
 import { findZipCodesWithinRadiusWithDistances } from "./utils/proximity";
+import { localServices, lookupLocalZip, nearbyLocalZips } from "./local-preview";
 import Stripe from "stripe";
 
 if (!process.env.STRIPE_SECRET_KEY) {
-  throw new Error('Missing required Stripe secret: STRIPE_SECRET_KEY');
+  if (databaseConfigured) {
+    throw new Error('Missing required Stripe secret: STRIPE_SECRET_KEY');
+  }
+  console.warn("STRIPE_SECRET_KEY is not set. Local preview can load signup, but payment is unavailable.");
 }
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "sk_test_local_preview_placeholder", {
   apiVersion: "2025-09-30.clover",
 });
+
+function parseServiceIds(query: { serviceId?: unknown; serviceIds?: unknown }) {
+  const raw = String(query.serviceIds || query.serviceId || "");
+  const ids = raw.split(",")
+    .map((value) => parseInt(value.trim(), 10))
+    .filter((value) => Number.isInteger(value) && value > 0);
+  return ids.filter((value, index) => ids.indexOf(value) === index);
+}
 
 export async function registerRoutes(app: Express): Promise<Server> {
   
@@ -147,6 +159,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get all available services
   app.get("/api/services", async (req, res) => {
     try {
+      if (!databaseConfigured) {
+        return res.json(localServices());
+      }
       const allServices = await db.select().from(services).orderBy(services.name);
       res.json(allServices);
     } catch (error) {
@@ -162,6 +177,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (!zip || typeof zip !== 'string' || zip.length !== 5) {
         return res.status(400).json({ valid: false, error: "Invalid zip code format" });
+      }
+
+      if (!databaseConfigured) {
+        const zipData = lookupLocalZip(zip);
+        if (!zipData) {
+          return res.json({ valid: false, error: "Zip code not found in our database" });
+        }
+        return res.json({ valid: true, city: zipData.city, state: zipData.state });
       }
 
       const [zipData] = await db
@@ -181,20 +204,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Get nearby zip codes with capacity info for map selector
+  // Get nearby zip codes with capacity info for service-area selection
   app.get("/api/nearby-zips", async (req, res) => {
     try {
-      const { centerZip, serviceId, radiusMiles = 25 } = req.query;
+      const { centerZip, radiusMiles = 25 } = req.query;
+      const serviceIds = parseServiceIds(req.query);
 
-      if (!centerZip || !serviceId) {
+      if (!centerZip || serviceIds.length === 0) {
         return res.status(400).json({ error: "centerZip and serviceId are required" });
       }
 
       // Validate and coerce inputs
       const radiusMilesNum = Math.max(1, Math.min(100, Number(radiusMiles) || 25));
-      const serviceIdNum = parseInt(serviceId as string);
-      if (isNaN(serviceIdNum)) {
-        return res.status(400).json({ error: "serviceId must be a valid number" });
+
+      if (!databaseConfigured) {
+        const preview = nearbyLocalZips(String(centerZip), radiusMilesNum);
+        if (!preview) {
+          return res.status(404).json({ error: "Center zip code not found" });
+        }
+        return res.json(preview);
       }
 
       // Get center zip coordinates
@@ -251,6 +279,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const capacityCounts = await db
         .select({
           zipCode: serviceCoverage.zipCode,
+          serviceId: providerServices.serviceId,
           count: sql<number>`count(*)`
         })
         .from(serviceCoverage)
@@ -259,17 +288,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .where(
           and(
             inArray(serviceCoverage.zipCode, zipCodeList),
-            eq(providerServices.serviceId, serviceIdNum),
+            inArray(providerServices.serviceId, serviceIds),
             eq(serviceCoverage.isActive, true),
             eq(providers.subscriptionStatus, 'active')
           )
         )
-        .groupBy(serviceCoverage.zipCode);
+        .groupBy(serviceCoverage.zipCode, providerServices.serviceId);
 
-      // Create a map for quick lookup
-      const capacityMap = new Map(
-        capacityCounts.map(c => [c.zipCode, Number(c.count)])
-      );
+      // A ZIP is limited by the selected service that already has the most providers.
+      const capacityMap = new Map<string, number>();
+      for (const row of capacityCounts) {
+        const previous = capacityMap.get(row.zipCode) || 0;
+        capacityMap.set(row.zipCode, Math.max(previous, Number(row.count)));
+      }
 
       // Merge capacity data with zip codes
       const zipCodesWithCapacity = nearbyZips.map(zip => {

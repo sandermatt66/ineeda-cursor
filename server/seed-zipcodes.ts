@@ -9,14 +9,22 @@ async function seedZipCodes() {
   try {
     // Load coordinate data
     const coordsData = fs.readFileSync('/tmp/us-zip-codes.csv', 'utf-8');
-    const coords = parse(coordsData, { columns: true, skip_empty_lines: true });
+    const coords = parse(coordsData, { columns: true, skip_empty_lines: true }) as Array<{
+      ZIP?: string;
+      LAT?: string;
+      LNG?: string;
+    }>;
     
     // Load city/state data
     const locationData = fs.readFileSync('/tmp/us-zip-codes-full.csv', 'utf-8');
-    const locations = parse(locationData, { columns: true, skip_empty_lines: true });
+    const locations = parse(locationData, { columns: true, skip_empty_lines: true }) as Array<{
+      zipcode?: string;
+      city?: string;
+      state_abbr?: string;
+    }>;
     
     // Create lookup map for locations
-    const locationMap = new Map();
+    const locationMap = new Map<string, { city: string; state: string }>();
     for (const loc of locations) {
       if (loc.zipcode && loc.city && loc.state_abbr) {
         locationMap.set(loc.zipcode, {
@@ -31,13 +39,19 @@ async function seedZipCodes() {
     let inserted = 0;
     let skipped = 0;
     const batchSize = 500;
-    const batch = [];
+    const batch: Array<{
+      zipCode: string;
+      city: string;
+      state: string;
+      latitude: string;
+      longitude: string;
+    }> = [];
     
     for (const coord of coords) {
       const zipCode = coord.ZIP;
-      const location = locationMap.get(zipCode);
+      const location = zipCode ? locationMap.get(zipCode) : undefined;
       
-      if (location && coord.LAT && coord.LNG) {
+      if (zipCode && location && coord.LAT && coord.LNG) {
         batch.push({
           zipCode: zipCode,
           city: location.city,

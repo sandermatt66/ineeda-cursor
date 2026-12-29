@@ -1,18 +1,19 @@
-import { useState, useRef, useEffect } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { Service } from "@shared/schema";
-import EmbeddedPaymentForm from "./EmbeddedPaymentForm";
-import { ZipSelectionDialog } from "./ZipSelectionDialog";
+import { ServiceAreaPicker } from "./ServiceAreaPicker";
+
+const EmbeddedPaymentForm = lazy(() => import("./EmbeddedPaymentForm"));
 
 interface ServiceZipCodes {
   serviceId: number;
@@ -35,8 +36,7 @@ export function RegistrationForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [providerId, setProviderId] = useState<number | null>(null);
-  const [showZipDialog, setShowZipDialog] = useState(false);
-  const [zipValidationError, setZipValidationError] = useState<string | null>(null);
+  const [coverageBlocked, setCoverageBlocked] = useState(false);
   
   const { toast } = useToast();
 
@@ -45,7 +45,12 @@ export function RegistrationForm() {
   });
 
   // Validate zip code exists in database
-  const { data: zipValidation, isLoading: isValidatingZip } = useQuery({
+  const { data: zipValidation, isLoading: isValidatingZip } = useQuery<{
+    valid: boolean;
+    city?: string;
+    state?: string;
+    error?: string;
+  }>({
     queryKey: [`/api/validate-zip?zip=${addressZip}`],
     enabled: addressZip.length === 5,
     retry: false,
@@ -210,7 +215,7 @@ export function RegistrationForm() {
         <div className="flex justify-between text-sm text-muted-foreground">
           <span>Company Info</span>
           <span>Services</span>
-          <span>Payment</span>
+          <span>Coverage & Payment</span>
         </div>
       </div>
 
@@ -409,55 +414,14 @@ export function RegistrationForm() {
         <Card>
           <CardContent className="space-y-6 pt-6">
             <div className="space-y-4">
-              <div className="border-2 border-border rounded-lg p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h3 className="font-semibold text-lg">Coverage Area</h3>
-                    <p className="text-sm text-muted-foreground">Select 3-12 zip codes for all services</p>
-                  </div>
-                  <Badge variant={selectedZipCodes.length >= 3 && selectedZipCodes.length <= 12 ? "default" : "secondary"} data-testid="badge-zipcode-count">
-                    {selectedZipCodes.length}/12 zip codes
-                  </Badge>
-                </div>
-                
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  data-testid="button-select-coverage"
-                  onClick={() => setShowZipDialog(true)}
-                >
-                  {selectedZipCodes.length > 0 
-                    ? `Change Coverage Area (${selectedZipCodes.length} zips)` 
-                    : 'Select Coverage Area'}
-                </Button>
-
-                {selectedZipCodes.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-2" data-testid="selected-zips-list">
-                    {selectedZipCodes.map((zip) => (
-                      <Badge key={zip} variant="secondary" className="text-sm">
-                        {zip}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-
-                {selectedZipCodes.length > 0 && selectedZipCodes.length < 3 && (
-                  <Alert className="mt-3">
-                    <AlertCircle className="h-4 w-4" />
-                    <AlertDescription>
-                      Minimum 3 zip codes required
-                    </AlertDescription>
-                  </Alert>
-                )}
-
-                {selectedZipCodes.length > 12 && (
-                  <Alert className="mt-3">
-                    <AlertCircle className="h-4 w-4" />
-                    <AlertDescription>
-                      Maximum 12 zip codes allowed
-                    </AlertDescription>
-                  </Alert>
-                )}
+              <div className="border-2 border-border rounded-lg p-4 sm:p-6">
+                <ServiceAreaPicker
+                  centerZip={addressZip}
+                  serviceIds={selectedServiceIds}
+                  selectedZipCodes={selectedZipCodes}
+                  onZipCodesChange={setSelectedZipCodes}
+                  onBlockedChange={setCoverageBlocked}
+                />
               </div>
 
               {selectedZipCodes.length >= 3 && selectedZipCodes.length <= 12 && (
@@ -580,7 +544,7 @@ export function RegistrationForm() {
                 className="w-full" 
                 data-testid="button-complete-registration"
                 onClick={handleCompleteRegistration}
-                disabled={isSubmitting || selectedZipCodes.length < 3 || selectedZipCodes.length > 12}
+                disabled={isSubmitting || coverageBlocked || selectedZipCodes.length < 3 || selectedZipCodes.length > 12}
               >
                 {isSubmitting ? "Processing..." : "Complete Registration & Pay"}
               </Button>
@@ -628,32 +592,26 @@ export function RegistrationForm() {
             </CardContent>
           </Card>
 
-          <EmbeddedPaymentForm
-            clientSecret={clientSecret}
-            onSuccess={handlePaymentSuccess}
-            amount={usePromotionalPricing ? promotionalAnnualCost : monthlyCost}
-            isPromotionalPricing={usePromotionalPricing}
-            billingDetails={{
-              name: contactName,
-              address: {
-                line1: addressStreet,
-                city: addressCity,
-                postal_code: addressZip,
-                country: 'US',
-              },
-            }}
-          />
+          <Suspense fallback={<p className="text-sm text-muted-foreground">Loading payment…</p>}>
+            <EmbeddedPaymentForm
+              clientSecret={clientSecret}
+              onSuccess={handlePaymentSuccess}
+              amount={usePromotionalPricing ? promotionalAnnualCost : monthlyCost}
+              isPromotionalPricing={usePromotionalPricing}
+              billingDetails={{
+                name: contactName,
+                address: {
+                  line1: addressStreet,
+                  city: addressCity,
+                  postal_code: addressZip,
+                  country: 'US',
+                },
+              }}
+            />
+          </Suspense>
         </div>
       )}
 
-      <ZipSelectionDialog
-        open={showZipDialog}
-        onOpenChange={setShowZipDialog}
-        centerZip={addressZip}
-        serviceIds={selectedServiceIds}
-        selectedZipCodes={selectedZipCodes}
-        onZipCodesChange={setSelectedZipCodes}
-      />
     </div>
   );
 }

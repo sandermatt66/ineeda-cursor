@@ -7,7 +7,9 @@ import { Loader2 } from "lucide-react";
 
 interface ZipCodeMapSelectorProps {
   centerZip: string;
-  serviceId: number;
+  serviceId?: number;
+  serviceIds?: number[];
+  radiusMiles?: number;
   selectedZipCodes: string[];
   onZipCodesChange: (zipCodes: string[]) => void;
 }
@@ -28,9 +30,13 @@ interface ZipWithCapacity {
 export function ZipCodeMapSelector({
   centerZip,
   serviceId,
+  serviceIds,
+  radiusMiles = 25,
   selectedZipCodes,
   onZipCodesChange,
 }: ZipCodeMapSelectorProps) {
+  const resolvedServiceIds = serviceIds?.length ? serviceIds : serviceId ? [serviceId] : [];
+  const serviceKey = resolvedServiceIds.join(",");
   const mapRef = useRef<L.Map | null>(null);
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
@@ -41,7 +47,7 @@ export function ZipCodeMapSelector({
 
   // Fetch nearby zip codes with capacity
   useEffect(() => {
-    if (!centerZip || !serviceId) return;
+    if (!centerZip || !serviceKey) return;
 
     const fetchNearbyZips = async () => {
       try {
@@ -49,7 +55,7 @@ export function ZipCodeMapSelector({
         setError(null);
 
         const response = await fetch(
-          `/api/nearby-zips?centerZip=${centerZip}&serviceId=${serviceId}&radiusMiles=25`
+          `/api/nearby-zips?centerZip=${centerZip}&serviceIds=${serviceKey}&radiusMiles=${radiusMiles}`
         );
 
         if (!response.ok) {
@@ -67,7 +73,7 @@ export function ZipCodeMapSelector({
     };
 
     fetchNearbyZips();
-  }, [centerZip, serviceId]);
+  }, [centerZip, serviceKey, radiusMiles]);
 
   // Initialize map
   useEffect(() => {

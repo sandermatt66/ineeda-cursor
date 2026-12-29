@@ -39,9 +39,9 @@ Preferred communication style: Simple, everyday language.
 **Registration Flow**
 - **Step 1**: Company Information - collect business details and primary address with real-time ZIP code validation
 - **Step 2**: Service Selection - choose 1+ services to offer (checkboxes)
-- **Step 3**: Coverage Area & Payment - select 3-12 zip codes via pop-up map dialog, then complete payment (or skip if beta mode)
+- **Step 3**: Coverage Area & Payment - select 3-12 zip codes from a nearby list, with closest-ZIP shortcuts and an optional map, then complete payment (or skip if beta mode)
 - **Unified Coverage Model**: Selected zip codes apply to ALL chosen services (not per-service selection)
-- **ZipSelectionDialog**: Pop-up dialog containing interactive map for zip selection with state sync via useEffect
+- **ServiceAreaPicker**: Inline list of nearby ZIP codes. Selections update the signup summary immediately. Capacity is checked across every selected service. The map remains available as an optional view.
 - **Billing Details Prefill**: Registration form data (name, address) automatically prefills Stripe PaymentElement to prevent ZIP validation errors
 - **Pricing**: services × zip_codes × $10/month (e.g., 2 services × 5 zips = $100/month)
 - **Beta Mode**: When BETA_MODE environment variable is set to "true", registration skips payment and saves provider with status='pending_payment' for later activation
